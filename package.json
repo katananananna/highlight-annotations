@@ -1,0 +1,10 @@
+{
+  "name": "obsidian-highlight-annotations",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Obsidian plugin: highlights, tags and margin notes for close reading.",
+  "scripts": {
+    "test": "node --test test/core.test.js"
+  },
+  "license": "MIT"
+}
