@@ -1,6 +1,6 @@
 {
   "name": "obsidian-highlight-annotations",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Obsidian plugin: highlights, tags and margin notes for close reading.",
   "scripts": {

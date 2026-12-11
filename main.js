@@ -26,6 +26,9 @@ const MIN_TEXT_WIDTH = 340;  // narrower than this, margins would squash the tex
 const MIN_CARD_WIDTH = 170; // notes may shrink to this before the text is pushed aside
 const MAX_SPACE_ROUNDS = 6; // give up making room after this many tries: the pane is too narrow
 const DRAG_THRESHOLD = 4;
+const SNAP_DISTANCE = 40; // px from a margin column at which a dragged note snaps into it
+const DOUBLE_CLICK_MS = 400; // only moved notes wait this long before opening, to catch a double click
+const WIRE_STAGGER = 2.5; // px between lines that leave the same text row
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const repaint = StateEffect.define();
 let scopeSeq = 0;
@@ -118,7 +121,8 @@ function sanitizeRange(r) {
 
 function sanitizePin(p) {
   if (!p || (p.side !== 'left' && p.side !== 'right')) return null;
-  return { side: p.side, dx: clampNum(p.dx, -4000, 4000, 0), dy: clampNum(p.dy, -1000, 1000, 0) };
+  const pin = { side: p.side, dx: clampNum(p.dx, -4000, 4000, 0), dy: clampNum(p.dy, -1000, 1000, 0) };
+  return p.lane === true ? { ...pin, lane: true } : pin;
 }
 
 function sanitizeItem(a) {
@@ -274,7 +278,7 @@ class Margin {
   constructor(p, v) {
     this.p = p; this.v = v;
     this.cards = new Map(); this.pos = new Map(); this.heights = new Map();
-    this.key = ''; this.spaceKey = ''; this.path = null; this.hot = null; this.dragging = null;
+    this.key = ''; this.spaceKey = ''; this.path = null; this.hot = null; this.drag = null; this.click = null;
     this.reserve = { left: 0, right: 0 }; this.base = null; this.narrow = false; this.attempt = 0; this.rounds = 0; this.geo = null;
     this.dead = false;
     const doc = v.dom.ownerDocument;
@@ -289,8 +293,8 @@ class Margin {
     v.scrollDOM.appendChild(this.root);
     this.root.addEventListener('pointerdown', e => this.pointerDown(e));
     this.root.addEventListener('mousedown', e => { if (e.target.closest?.('.ha7-card')) e.stopPropagation(); });
-    this.root.addEventListener('pointerover', e => { const c = e.target.closest?.('.ha7-card'); if (c && !this.dragging) this.setHot(c.dataset.ha7card); });
-    this.root.addEventListener('pointerout', e => { if (!e.relatedTarget?.closest?.('.ha7-card') && !this.dragging) this.setHot(null); });
+    this.root.addEventListener('pointerover', e => { const c = e.target.closest?.('.ha7-card'); if (c && !this.drag) this.setHot(c.dataset.ha7card); });
+    this.root.addEventListener('pointerout', e => { if (!e.relatedTarget?.closest?.('.ha7-card') && !this.drag) this.setHot(null); });
     this.root.addEventListener('click', e => this.linkClick(e));
     // Border box: the padding this layer adds must not count as a resize.
     this.ro = new ResizeObserver(() => this.resetSpace());
@@ -385,6 +389,9 @@ class Margin {
       const card = this.cards.get(a.id);
       const h = (card.classList.contains('is-hot') && this.heights.get(a.id)) || card.offsetHeight || 2 * lh;
       this.heights.set(a.id, h);
+      const d = this.drag?.id === a.id ? this.drag : null;
+      // While dragged, a note holds its live spot and the others flow around it.
+      if (d) return { id: a.id, a, want, h, pin: { side: d.side }, drag: d, pinTop: d.top };
       return { id: a.id, a, want, h, pin: a.pin, pinTop: a.pin ? want + a.pin.dy * lh : 0 };
     });
     // Both sides if there is room, then one side, and in a pane too narrow for either, hover bubbles.
@@ -398,11 +405,14 @@ class Margin {
     // Narrow the right column to fit the pane before pushing the text aside.
     const rightW = Math.max(MIN_CARD_WIDTH, Math.min(W, visR - EDGE_GAP - lane));
     const place = [], deficit = { left: 0, right: 0 };
+    const laneL = cl - LANE_GAP - W;
     let cramped = false;
     for (const it of items) {
       const { side, top } = plan[it.id];
       let x;
-      if (it.pin) {
+      const free = it.pin && !it.pin.lane; // placed by hand, not in a margin column
+      if (it.drag) x = it.drag.x;
+      else if (free) {
         x = side === 'right' ? cRight + it.pin.dx : cl - it.pin.dx - W;
         x = Math.max(visL + 4, Math.min(x, visR - W - 4));
       } else if (side === 'right') {
@@ -412,18 +422,19 @@ class Margin {
         if (over > 0.5 && lane < cRight + LANE_GAP - 1) cramped = true;
         else deficit.right = Math.max(deficit.right, over);
       } else {
-        x = cl - LANE_GAP - W;
+        x = laneL;
         deficit.left = Math.max(deficit.left, visL + EDGE_GAP - x);
       }
-      place.push({ id: it.id, side, x, top, w: side === 'right' && !it.pin ? rightW : W, color: it.a.color, spots: it.a.spots, pinned: !!it.pin });
+      const inLane = !free && !it.drag;
+      place.push({ id: it.id, side, x, top, w: side === 'right' && inLane ? rightW : W, color: it.a.color, spots: it.a.spots, pinned: !!it.pin, inLane });
     }
     if (cramped || (deficit.left > 0.5 || deficit.right > 0.5)
       && (this.rounds >= MAX_SPACE_ROUNDS || cr.width - Math.max(0, deficit.left) - Math.max(0, deficit.right) < MIN_TEXT_WIDTH)) {
       return this.attempt < tries.length - 1 ? { on: false, retry: true } : { on: false, narrow: true };
     }
-    this.geo = { cl, cRight, W, lh, wants: new Map(items.map(i => [i.id, i.want])) };
-    const used = { left: place.some(pl => pl.side === 'left' && !pl.pinned), right: place.some(pl => pl.side === 'right' && !pl.pinned) };
-    return { on: true, place, wires: s.wires ? this.wires(place, ox, oy, W) : [], deficit, used, W };
+    this.geo = { cl, cRight, W, lh, lane, laneL, rightW, wants: new Map(items.map(i => [i.id, i.want])) };
+    const used = { left: place.some(pl => pl.side === 'left' && pl.inLane), right: place.some(pl => pl.side === 'right' && pl.inLane) };
+    return { on: true, place, wires: s.wires ? this.wires(place, ox, oy) : [], deficit, used, W };
   }
 
   /**
@@ -443,41 +454,56 @@ class Margin {
     return x === -Infinity ? cRight : x;
   }
 
-  /** One thin line per linked passage, from the edge of its text row to the note. */
-  wires(place, ox, oy, W) {
-    const v = this.v, out = [];
+  /**
+   * One thin line per linked passage: it starts under the highlighted word, runs along the gap
+   * below its text row to the edge of the text, then curves to the note.
+   */
+  wires(place, ox, oy) {
+    const v = this.v, out = [], rows = new Map();
     for (const pl of place) {
       for (const sp of pl.spots) {
-        const a = v.coordsAtPos(sp.from, 1), b = v.coordsAtPos(sp.to, -1);
-        if (!a || !b) continue;
-        let sx, sy;
-        if (pl.side === 'right') {
-          const end = v.coordsAtPos(v.moveToLineBoundary(EditorSelection.cursor(sp.to), true).head, -1) || b;
-          sx = end.right + ox + 6; sy = (b.top + b.bottom) / 2 + oy;
-        } else {
-          const start = v.coordsAtPos(v.moveToLineBoundary(EditorSelection.cursor(sp.from), false).head, 1) || a;
-          sx = start.left + ox - 6; sy = (a.top + a.bottom) / 2 + oy;
-        }
-        const cx = pl.side === 'right' ? pl.x - 2 : pl.x + W + 2;
-        out.push({ id: pl.id, color: pl.color, side: pl.side, sx, sy, cx, cy: pl.top + 13 });
+        const right = pl.side === 'right';
+        const w = right ? v.coordsAtPos(sp.to, -1) : v.coordsAtPos(sp.from, 1);
+        if (!w) continue;
+        const edgePos = v.moveToLineBoundary(EditorSelection.cursor(right ? sp.to : sp.from), right).head;
+        const edge = v.coordsAtPos(edgePos, right ? -1 : 1) || w;
+        // Lines leaving the same row sit a little apart so they do not merge.
+        const row = `${Math.round(w.bottom)}|${pl.side}`, n = rows.get(row) || 0;
+        rows.set(row, n + 1);
+        const sy = w.bottom + oy - 1 + n * WIRE_STAGGER;
+        const sx = right ? w.right + ox : w.left + ox;
+        const ex = right ? Math.max(edge.right + ox + 8, sx + 8) : Math.min(edge.left + ox - 8, sx - 8);
+        out.push({ id: pl.id, color: pl.color, sx, sy, ex, ...this.wireEnd(pl.x, pl.top, pl.w, ex) });
       }
     }
     return out;
+  }
+
+  /** Where a line meets a note at x/top: its near edge, level with the first line of text. */
+  wireEnd(x, top, w, ex) {
+    return { cx: x + w / 2 >= ex ? x - 2 : x + w + 2, cy: top + 13 };
+  }
+
+  wirePath(w) {
+    const dir = w.cx >= w.ex ? 1 : -1;
+    const k = Math.max(16, Math.abs(w.cx - w.ex) / 2);
+    return `M${w.sx},${w.sy} H${w.ex} C${w.ex + dir * k},${w.sy} ${w.cx - dir * k},${w.cy} ${w.cx},${w.cy}`;
   }
 
   write(m) {
     const sd = this.v.scrollDOM;
     if (m.narrow) this.narrow = true;
     // Hide the notes while the layout is still settling, so they do not jump around on screen.
-    this.root.classList.toggle('is-settling', !!m.retry || !!(m.deficit && (m.deficit.left > 0.5 || m.deficit.right > 0.5)));
+    this.root.classList.toggle('is-settling', !this.drag && (!!m.retry || !!(m.deficit && (m.deficit.left > 0.5 || m.deficit.right > 0.5))));
     if (m.retry) { this.attempt++; this.rounds = 0; this.reserve = { left: 0, right: 0 }; this.setPadding(0, 0); this.later(); return; }
     sd.classList.toggle('ha7-margin-on', !!m.on);
     this.root.style.display = m.on ? '' : 'none';
     if (!m.on) { this.setPadding(0, 0); return; }
-    const grow = { left: Math.max(0, Math.ceil(m.deficit.left)), right: Math.max(0, Math.ceil(m.deficit.right)) };
+    // Hold the text still while a note is being dragged.
+    const grow = this.drag ? { left: 0, right: 0 } : { left: Math.max(0, Math.ceil(m.deficit.left)), right: Math.max(0, Math.ceil(m.deficit.right)) };
     if (grow.left || grow.right) { this.rounds++; this.later(); }
     // Make room for the notes; a side with no notes gives its room back.
-    this.reserve = {
+    if (!this.drag) this.reserve = {
       left: m.used.left ? this.reserve.left + grow.left : 0,
       right: m.used.right ? this.reserve.right + grow.right : 0,
     };
@@ -495,7 +521,7 @@ class Margin {
       card.style.width = `${pl.w}px`;
       card.classList.toggle('is-left', pl.side === 'left');
       card.classList.toggle('is-pinned', pl.pinned);
-      if (this.dragging !== pl.id) card.style.transform = `translate(${Math.round(pl.x)}px, ${Math.round(pl.top)}px)`;
+      if (this.drag?.id !== pl.id) card.style.transform = `translate(${Math.round(pl.x)}px, ${Math.round(pl.top)}px)`;
       // Glide only once a note has a place, so it fades in where it belongs instead of flying in.
       if (first) requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add('is-ready')));
     }
@@ -520,10 +546,9 @@ class Margin {
     const doc = this.svg.ownerDocument;
     this.svg.replaceChildren();
     for (const w of wires) {
-      const dir = w.side === 'right' ? 1 : -1;
-      const k = Math.max(16, Math.abs(w.cx - w.sx) / 2);
       const path = doc.createElementNS(SVG_NS, 'path');
-      path.setAttribute('d', `M${w.sx},${w.sy} C${w.sx + dir * k},${w.sy} ${w.cx - dir * k},${w.cy} ${w.cx},${w.cy}`);
+      path.setAttribute('d', this.wirePath(w));
+      path.wire = w;
       path.setAttribute('class', `ha7-wire ha7-c-${w.color}`);
       path.dataset.id = w.id;
       const dot = doc.createElementNS(SVG_NS, 'circle');
@@ -576,26 +601,23 @@ class Margin {
     if (!from) return;
     const tag = e.target.closest('.ha7-tag');
     const start = { x: e.clientX, y: e.clientY };
-    let moved = false;
-    const at = ev => ({ x: from.x + ev.clientX - start.x, top: from.top + ev.clientY - start.y });
+    let moved = false, last = null;
     const move = ev => {
       if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD) return;
-      if (!moved) { moved = true; this.dragging = id; card.classList.add('is-dragging'); this.root.classList.add('is-dragging'); }
-      const pt = at(ev);
-      card.style.transform = `translate(${Math.round(pt.x)}px, ${Math.round(pt.top)}px)`;
+      if (!moved) { moved = true; card.classList.add('is-dragging'); this.root.classList.add('is-dragging'); }
+      last = this.dragTo(id, card, from, from.x + ev.clientX - start.x, from.top + ev.clientY - start.y);
     };
     const up = ev => {
       card.removeEventListener('pointermove', move);
       card.removeEventListener('pointerup', up);
       card.removeEventListener('pointercancel', up);
       if (card.hasPointerCapture?.(e.pointerId)) card.releasePointerCapture(e.pointerId);
-      this.dragging = null;
       card.classList.remove('is-dragging');
       this.root.classList.remove('is-dragging');
-      if (ev.type === 'pointercancel') { this.schedule(); return; }
-      if (moved) { const pt = at(ev); this.drop(id, pt.x, pt.top); }
+      if (ev.type === 'pointercancel' || (moved && !last)) { this.drag = null; this.schedule(); return; }
+      if (moved) this.drop(id, last);
       else if (tag) this.p.setFilter(tag.dataset.tag);
-      else this.p.openFromCard(this.v, id, card);
+      else this.clickCard(id, card, from.pinned);
     };
     card.setPointerCapture?.(e.pointerId);
     card.addEventListener('pointermove', move);
@@ -603,19 +625,55 @@ class Margin {
     card.addEventListener('pointercancel', up);
   }
 
+  /** Move a note under the pointer: snap it into a margin column when close, redraw its lines now, reflow the rest. */
+  dragTo(id, card, from, x, top) {
+    const g = this.geo;
+    if (!g) return null;
+    const side = x + from.w / 2 < (g.cl + g.cRight) / 2 ? 'left' : 'right';
+    const col = side === 'right' ? g.lane : g.laneL;
+    const lane = Math.abs(x - col) < SNAP_DISTANCE;
+    if (lane) x = col;
+    this.drag = { id, side, x, top, lane };
+    card.style.transform = `translate(${Math.round(x)}px, ${Math.round(top)}px)`;
+    for (const path of this.svg.querySelectorAll('path')) {
+      if (path.dataset.id !== id || !path.wire) continue;
+      path.wire = { ...path.wire, ...this.wireEnd(x, top, from.w, path.wire.ex) };
+      path.setAttribute('d', this.wirePath(path.wire));
+    }
+    this.schedule();
+    return this.drag;
+  }
+
+  /** One click opens a note; a double click on a moved note sends it back to its own place. */
+  clickCard(id, card, pinned) {
+    if (!pinned) { this.p.openFromCard(this.v, id, card); return; }
+    if (this.click?.id === id) {
+      clearTimeout(this.click.timer);
+      this.click = null;
+      if (this.path) this.p.setPin(this.path, id, null);
+      return;
+    }
+    if (this.click) clearTimeout(this.click.timer);
+    const timer = setTimeout(() => { this.click = null; this.p.openFromCard(this.v, id, card); }, DOUBLE_CLICK_MS);
+    this.click = { id, timer };
+  }
+
   /** Save a dragged note: which side, how far from the text edge, how many lines from its passage. */
-  drop(id, x, top) {
+  drop(id, d) {
     const g = this.geo, want = g?.wants.get(id);
-    if (!g || want === undefined || !this.path) { this.schedule(); return; }
-    const side = x + g.W / 2 < (g.cl + g.cRight) / 2 ? 'left' : 'right';
-    const dx = side === 'right' ? x - g.cRight : g.cl - (x + g.W);
-    this.p.setPin(this.path, id, { side, dx: Math.round(dx), dy: Math.round(((top - want) / g.lh) * 100) / 100 });
+    // Until the new place is saved, keep the note where it was let go, so it does not jump back.
+    const done = () => { if (this.drag === d) this.drag = null; this.schedule(); };
+    if (!g || want === undefined || !this.path) { done(); return; }
+    const dx = d.side === 'right' ? d.x - g.cRight : g.cl - (d.x + g.W);
+    const pin = { side: d.side, dx: Math.round(dx), dy: Math.round(((d.top - want) / g.lh) * 100) / 100 };
+    this.p.setPin(this.path, id, d.lane ? { ...pin, lane: true } : pin).then(done, done);
   }
 
   destroy() {
     this.dead = true;
     this.ro.disconnect();
     cancelAnimationFrame(this.frame);
+    if (this.click) clearTimeout(this.click.timer);
     for (const card of this.cards.values()) card.comp?.unload();
     this.root.remove();
     const sd = this.v.scrollDOM;
@@ -1444,7 +1502,7 @@ module.exports = class Annotations extends Plugin {
     });
   }
 
-  setPin(path, id, pin) { this.updateAnnotation(path, id, { pin }).catch(() => {}); }
+  setPin(path, id, pin) { return this.updateAnnotation(path, id, { pin }).catch(() => {}); }
 
   resetPins(path) {
     if (!(this.data.notes[path] || []).some(a => a.pin)) { new Notice('No moved margin notes in this note.'); return; }

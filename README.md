@@ -6,7 +6,8 @@ An Obsidian plugin for annotating text the way you would in a printed anthology,
 
 - **Margin notes.** Each annotation sits in the margin beside its line, joined to the words by a thin coloured line. Closed, a note shows one quiet line; hover it, or its highlight, and it opens fully while the rest fade back.
 - **Both margins.** Notes fill the right margin and spill over to the left when a passage gets crowded. Choose both sides, right only or left only in settings.
-- **Move them.** Drag a margin note anywhere, to either side. It remembers where you put it relative to its text, and the command **Put margin notes back beside their text** undoes that.
+- **Move them.** Drag a margin note anywhere, to either side: the other notes slide out of its way, its line follows it, and it snaps into a margin column when you drop it near one. It remembers where you put it relative to its text. Double-click a moved note to send it back, or use the command **Put margin notes back beside their text** for all of them.
+- **Lines start at the word.** Each line begins under its highlighted word and runs along the gap below the line of text to the margin.
 - **Free tags.** Tag an annotation with anything (`personification`, `theme: love`, `caesura`), as many tags as you like. Tags you have used before are suggested, and a tag you used before brings back the colour you used with it.
 - **One note, several passages.** Press the link button in a note and select more text (several selections at once work too), to join passages on different lines to the same note. Each gets its own line to the note.
 - **Highlights inside highlights.** Highlight a whole line (shown as a dashed underline) and still give single words inside it their own notes.

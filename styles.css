@@ -95,7 +95,6 @@ body.ha7-underline .cm-editor .ha7-mark:hover {
 .ha7-wire-dot.is-hot { opacity: 1; }
 .ha7-layer.has-hot .ha7-wire:not(.is-hot),
 .ha7-layer.has-hot .ha7-wire-dot:not(.is-hot) { opacity: .12; }
-.ha7-layer.is-dragging .ha7-wires { opacity: .25; }
 .ha7-layer.is-settling { visibility: hidden; }
 
 .ha7-card {
@@ -119,10 +118,10 @@ body.ha7-underline .cm-editor .ha7-mark:hover {
   cursor: grab;
   user-select: none;
   animation: ha7-fade 220ms ease-out;
-  transition: opacity 160ms ease, box-shadow 160ms ease;
+  transition: opacity 160ms ease, box-shadow 160ms ease, scale 160ms ease;
 }
 .ha7-card.is-ready {
-  transition: opacity 160ms ease, box-shadow 160ms ease, transform 260ms cubic-bezier(.2, .8, .2, 1);
+  transition: opacity 160ms ease, box-shadow 160ms ease, scale 160ms ease, transform 260ms cubic-bezier(.2, .8, .2, 1);
 }
 @keyframes ha7-fade { from { opacity: 0; } }
 /* Notes on the left point their coloured edge at the text. */
@@ -131,7 +130,7 @@ body.ha7-underline .cm-editor .ha7-mark:hover {
 .ha7-card:hover,
 .ha7-card.is-hot { z-index: 3; opacity: 1; box-shadow: var(--shadow-s); }
 .ha7-layer.has-hot .ha7-card:not(.is-hot) { opacity: .35; }
-.ha7-card.is-dragging { z-index: 4; opacity: 1; cursor: grabbing; box-shadow: var(--shadow-l); transition: none; }
+.ha7-card.is-dragging { z-index: 4; opacity: 1; cursor: grabbing; box-shadow: var(--shadow-l); scale: 1.02; transition: scale 160ms ease, box-shadow 160ms ease; }
 
 .ha7-card-note { overflow-wrap: anywhere; }
 .ha7-card-note > :first-child { margin-top: 0; }

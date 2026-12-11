@@ -44,6 +44,12 @@ test('keeps several linked passages and cleans tags', () => {
   assert.deepEqual(out.pin, { side: 'left', dx: 12, dy: 1.5 });
 });
 
+test('a note snapped into a margin column keeps only a true lane flag', () => {
+  const pin = p => sanitizeItem({ id: 'z', text: 'bark', notes: [], pin: p }).pin;
+  assert.deepEqual(pin({ side: 'right', dx: 5, dy: 2, lane: true }), { side: 'right', dx: 5, dy: 2, lane: true });
+  assert.deepEqual(pin({ side: 'right', dx: 5, dy: 2, lane: 'yes' }), { side: 'right', dx: 5, dy: 2 });
+});
+
 test('drops an annotation with no passage and a pin with a bad side', () => {
   assert.equal(sanitizeItem({ id: 'x', ranges: [{ text: '' }] }), null);
   assert.equal(sanitizeItem({ id: 'y', text: 'love', notes: [], pin: { side: 'top' } }).pin, null);
